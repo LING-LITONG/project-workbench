@@ -19,6 +19,11 @@ export async function run(): Promise<void> {
   assert.ok(commands.includes('projectWorkbench.openProject'), 'Open command must be registered');
   assert.ok(commands.includes('projectWorkbench.refreshProjects'), 'Panel refresh command must be registered');
   assert.ok(commands.includes('projectWorkbench.selectRoot'), 'Panel directory command must be registered');
+  assert.ok(commands.includes('projectWorkbench.createRemoteProject'), 'Direct remote creation command must be registered');
+  assert.ok(commands.includes('projectWorkbench.createRemoteProjectFromPanel'), 'Remote creation panel action must be registered');
+  for (const command of ['addSshServer', 'connectSshServer', 'editSshConfig', 'manageSshExtension']) {
+    assert.ok(commands.includes(`projectWorkbench.${command}`), `SSH command must be registered: ${command}`);
+  }
   const panelCreateAction = extension.packageJSON.contributes.menus['view/title'].find(
     (action: { command: string }) => action.command.includes('createProject'),
   );
@@ -80,4 +85,43 @@ export async function run(): Promise<void> {
   } finally {
     errorProvider.dispose();
   }
+
+  const { runRemoteSshCommand, SshActionsProvider } = await import('../../src/ssh.ts');
+  const sshProvider = new SshActionsProvider();
+  const sshItems = sshProvider.getChildren();
+  assert.deepEqual(sshItems.map((item) => item.label), ['在 SSH 服务器创建项目', '添加 SSH 服务器', '连接 SSH 服务器', '编辑 SSH 配置', '管理 Remote - SSH 扩展']);
+  assert.deepEqual(sshItems.map((item) => item.command?.command), [
+    'projectWorkbench.createRemoteProjectFromPanel',
+    'projectWorkbench.addSshServer', 'projectWorkbench.connectSshServer',
+    'projectWorkbench.editSshConfig', 'projectWorkbench.manageSshExtension',
+  ]);
+  await vscode.commands.executeCommand('projectWorkbench.ssh.focus');
+  console.log('PASS SSH panel exposes configuration and connection actions');
+
+  await assert.rejects(runRemoteSshCommand('opensshremotes.openEmptyWindow'), /安装或启用.*Remote - SSH/);
+  const missingDependency = await vscode.commands.executeCommand('projectWorkbench.connectSshServer');
+  assert.equal(missingDependency, undefined);
+  console.log('PASS missing Remote - SSH dependency returns without attempting a connection');
+
+  const forwarded: { command: string; args: unknown[] }[] = [];
+  const forwardingCases = [
+    ['projectWorkbench.addSshServer', 'opensshremotes.addNewSshHost'],
+    ['projectWorkbench.connectSshServer', 'opensshremotes.openEmptyWindow'],
+    ['projectWorkbench.editSshConfig', 'opensshremotes.openConfigFile'],
+  ];
+  const registrations = forwardingCases.map(([, command]) =>
+    vscode.commands.registerCommand(command, (...args: unknown[]) => { forwarded.push({ command, args }); }));
+  try {
+    for (const [command] of forwardingCases) {
+      await vscode.commands.executeCommand(command, { label: 'a focused tree item', name: 'ignored-host' });
+    }
+    assert.deepEqual(forwarded, forwardingCases.map(([, command]) => ({ command, args: [] })));
+    console.log('PASS SSH actions delegate to the correct Remote - SSH commands without tree arguments');
+  } finally {
+    for (const registration of registrations) {
+      registration.dispose();
+    }
+  }
+  const { testRemoteCreation } = await import('./remote.ts');
+  await testRemoteCreation(runRoot);
 }

@@ -2,7 +2,7 @@
   "name": "project-workbench",
   "displayName": "项目工作台",
   "description": "在本机或 SSH 主机上快速创建和打开隔离开发项目。",
-  "version": "0.1.1",
+  "version": "0.1.4",
   "publisher": "personal-workbench",
   "private": true,
   "type": "module",
@@ -24,6 +24,9 @@
     "virtualWorkspaces": false
   },
   "contributes": {
+    "taskDefinitions": [
+      { "type": "projectWorkbenchSsh", "required": ["operation"], "properties": { "operation": { "type": "string", "description": "项目工作台SSH创建操作标识" } } }
+    ],
     "commands": [
       {
         "command": "projectWorkbench.createProject",
@@ -53,6 +56,42 @@
         "icon": "$(refresh)"
       },
       {
+        "command": "projectWorkbench.createRemoteProject",
+        "title": "在 SSH 服务器创建项目",
+        "category": "项目工作台",
+        "enablement": "!remoteName"
+      },
+      {
+        "command": "projectWorkbench.createRemoteProjectFromPanel",
+        "title": "在 SSH 服务器创建项目",
+        "category": "项目工作台",
+        "enablement": "!remoteName"
+      },
+      {
+        "command": "projectWorkbench.addSshServer",
+        "title": "添加 SSH 服务器",
+        "category": "项目工作台",
+        "enablement": "!remoteName"
+      },
+      {
+        "command": "projectWorkbench.connectSshServer",
+        "title": "连接 SSH 服务器",
+        "category": "项目工作台",
+        "enablement": "!remoteName"
+      },
+      {
+        "command": "projectWorkbench.editSshConfig",
+        "title": "编辑 SSH 配置",
+        "category": "项目工作台",
+        "enablement": "!remoteName"
+      },
+      {
+        "command": "projectWorkbench.manageSshExtension",
+        "title": "管理 Remote - SSH 扩展",
+        "category": "项目工作台",
+        "enablement": "!remoteName"
+      },
+      {
         "command": "projectWorkbench.selectRoot",
         "title": "选择项目根目录",
         "category": "项目工作台",
@@ -61,22 +100,62 @@
       }
     ],
     "viewsContainers": {
-      "activitybar": [{ "id": "projectWorkbench", "title": "项目工作台", "icon": "media/workbench.svg" }]
+      "activitybar": [
+        {
+          "id": "projectWorkbench",
+          "title": "项目工作台",
+          "icon": "media/workbench.svg"
+        }
+      ]
     },
     "views": {
-      "projectWorkbench": [{ "id": "projectWorkbench.projects", "name": "项目", "contextualTitle": "项目工作台" }]
+      "projectWorkbench": [
+        {
+          "id": "projectWorkbench.projects",
+          "name": "项目",
+          "contextualTitle": "项目工作台"
+        },
+        {
+          "id": "projectWorkbench.ssh",
+          "name": "SSH 服务器",
+          "when": "!remoteName"
+        }
+      ]
     },
     "menus": {
       "view/title": [
-        { "command": "projectWorkbench.createProjectFromPanel", "when": "view == projectWorkbench.projects && remoteName != dev-container", "group": "navigation@1" },
-        { "command": "projectWorkbench.selectRoot", "when": "view == projectWorkbench.projects && remoteName != dev-container", "group": "navigation@2" },
-        { "command": "projectWorkbench.refreshProjects", "when": "view == projectWorkbench.projects", "group": "navigation@3" }
+        {
+          "command": "projectWorkbench.createProjectFromPanel",
+          "when": "view == projectWorkbench.projects && remoteName != dev-container",
+          "group": "navigation@1"
+        },
+        {
+          "command": "projectWorkbench.selectRoot",
+          "when": "view == projectWorkbench.projects && remoteName != dev-container",
+          "group": "navigation@2"
+        },
+        {
+          "command": "projectWorkbench.refreshProjects",
+          "when": "view == projectWorkbench.projects",
+          "group": "navigation@3"
+        }
       ],
       "view/item/context": [
-        { "command": "projectWorkbench.openProject", "when": "view == projectWorkbench.projects && viewItem == workbenchProject", "group": "inline" }
+        {
+          "command": "projectWorkbench.openProject",
+          "when": "view == projectWorkbench.projects && viewItem == workbenchProject",
+          "group": "inline"
+        }
       ],
       "commandPalette": [
-        { "command": "projectWorkbench.createProjectFromPanel", "when": "false" }
+        {
+          "command": "projectWorkbench.createRemoteProjectFromPanel",
+          "when": "false"
+        },
+        {
+          "command": "projectWorkbench.createProjectFromPanel",
+          "when": "false"
+        }
       ]
     },
     "configuration": {
@@ -92,7 +171,7 @@
     }
   },
   "scripts": {
-    "test": "node --test test/projects.test.ts",
+    "test": "node --test test/projects.test.ts test/remoteProjects.test.ts test/sshExecutable.test.ts",
     "check": "tsc --noEmit",
     "build": "node scripts/build.mjs",
     "test:vscode": "npm run build && node scripts/test-vscode.mjs",
@@ -101,10 +180,16 @@
   },
   "devDependencies": {
     "@types/node": "^22.20.5",
+    "@types/ssh2": "^1.15.6",
     "@types/vscode": "^1.90.0",
     "@vscode/test-electron": "^3.1.0",
     "@vscode/vsce": "^4.1.1",
     "esbuild": "^0.28.2",
+    "ssh2": "^1.17.0",
     "typescript": "^7.0.2"
+  },
+  "dependencies": {
+    "glob": "^14.0.6",
+    "ssh-config": "^5.3.1"
   }
 }

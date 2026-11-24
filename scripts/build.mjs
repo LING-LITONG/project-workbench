@@ -6,7 +6,7 @@ await build({
   platform: 'node',
   format: 'cjs',
   target: 'node20',
-  external: ['vscode'],
+  external: ['vscode', 'ssh2'],
   outdir: 'dist',
   outExtension: { '.js': '.cjs' },
   logLevel: 'info',

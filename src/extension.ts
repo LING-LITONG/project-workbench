@@ -3,6 +3,8 @@ import { isAbsolute, join } from 'node:path';
 import * as vscode from 'vscode';
 import { createProject, listProjects, validateProjectName, type Project } from './projects.ts';
 import { ProjectTreeProvider } from './projectTree.ts';
+import { runRemoteSshCommand, SshActionsProvider } from './ssh.ts';
+import { createRemoteProjectCommand, type CreateRemoteProjectOptions } from './remoteCreation.ts';
 
 interface CreateProjectOptions {
   name: string;
@@ -122,12 +124,34 @@ export function activate(context: vscode.ExtensionContext) {
   context.subscriptions.push(
     provider,
     tree,
+    vscode.window.registerTreeDataProvider('projectWorkbench.ssh', new SshActionsProvider()),
     vscode.commands.registerCommand('projectWorkbench.createProject', (options?: CreateProjectOptions) =>
       reportErrors(() => createProjectCommand(options, refreshPanel))),
-    vscode.commands.registerCommand('projectWorkbench.createProjectFromPanel', () =>
-      reportErrors(() => createProjectCommand(undefined, refreshPanel))),
+    vscode.commands.registerCommand('projectWorkbench.createProjectFromPanel', () => reportErrors(async () => {
+      if (!vscode.env.remoteName) {
+        const target = await vscode.window.showQuickPick([
+          { label: '在本机创建项目', remote: false }, { label: '在 SSH 服务器创建项目', remote: true },
+        ], { title: '选择项目创建位置' });
+        if (!target) { return undefined; }
+        if (target.remote) { return createRemoteProjectCommand(context); }
+      }
+      return createProjectCommand(undefined, refreshPanel);
+    })),
+    vscode.commands.registerCommand('projectWorkbench.createRemoteProject', (options?: CreateRemoteProjectOptions) =>
+      reportErrors(() => createRemoteProjectCommand(context, options))),
+    vscode.commands.registerCommand('projectWorkbench.createRemoteProjectFromPanel', () =>
+      reportErrors(() => createRemoteProjectCommand(context))),
     vscode.commands.registerCommand('projectWorkbench.openProject', (project?: Project) => reportErrors(() => openProjectCommand(project))),
     vscode.commands.registerCommand('projectWorkbench.refreshProjects', refreshPanel),
+    vscode.commands.registerCommand('projectWorkbench.addSshServer', () =>
+      reportErrors(() => runRemoteSshCommand('opensshremotes.addNewSshHost'))),
+    vscode.commands.registerCommand('projectWorkbench.connectSshServer', () =>
+      reportErrors(() => runRemoteSshCommand('opensshremotes.openEmptyWindow'))),
+    vscode.commands.registerCommand('projectWorkbench.editSshConfig', () =>
+      reportErrors(() => runRemoteSshCommand('opensshremotes.openConfigFile'))),
+    vscode.commands.registerCommand('projectWorkbench.manageSshExtension', () => reportErrors(async () => {
+      await vscode.commands.executeCommand('workbench.extensions.search', '@id:ms-vscode-remote.remote-ssh');
+    })),
     vscode.commands.registerCommand('projectWorkbench.selectRoot', () => reportErrors(async () => {
       if (vscode.env.remoteName === 'dev-container') {
         throw new Error('请回到本机或 SSH 主机的 VS Code 窗口选择项目根目录。');

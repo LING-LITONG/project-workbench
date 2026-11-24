@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runTests } from '@vscode/test-electron';
@@ -9,12 +9,23 @@ await mkdir(testRoot, { recursive: true });
 const runRoot = await mkdtemp(join(testRoot, 'run-'));
 const workspace = join(runRoot, 'workspace');
 await mkdir(workspace);
+// Register the external settings schema without loading a connection UI in the isolated host.
+const sshSettingsFixture = join(runRoot, 'ssh-settings-fixture');
+await mkdir(sshSettingsFixture);
+await writeFile(join(sshSettingsFixture, 'package.json'), JSON.stringify({
+  name: 'ssh-settings-fixture', publisher: 'workbench-tests', version: '0.0.1',
+  engines: { vscode: '^1.90.0' },
+  contributes: { configuration: { properties: {
+    'remote.SSH.configFile': { type: 'string', default: '', scope: 'application' },
+    'remote.SSH.path': { type: 'string', default: '', scope: 'application' },
+  } } },
+}));
 delete process.env.ELECTRON_RUN_AS_NODE;
 
 try {
   await runTests({
     vscodeExecutablePath: process.env.VSCODE_EXECUTABLE_PATH,
-    extensionDevelopmentPath: process.env.PROJECT_WORKBENCH_EXTENSION_PATH ?? projectRoot,
+    extensionDevelopmentPath: [process.env.PROJECT_WORKBENCH_EXTENSION_PATH ?? projectRoot, sshSettingsFixture],
     extensionTestsPath: join(projectRoot, 'dist', 'test', 'integration.cjs'),
     extensionTestsEnv: {
       PROJECT_WORKBENCH_TEST_ROOT: runRoot,

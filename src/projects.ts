@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { lstat, mkdir, readdir, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
+import { projectFiles } from './projectFiles.ts';
 
 const run = promisify(execFile);
 
@@ -96,17 +97,12 @@ export async function createProject(
     });
     step = '写入开发容器配置';
     await mkdir(join(projectPath, '.devcontainer'));
-    const config = {
-      name,
-      image: 'mcr.microsoft.com/devcontainers/base:ubuntu-24.04',
-      remoteUser: 'vscode',
-      shutdownAction: 'stopContainer',
-    };
+    const files = projectFiles(name, description);
     await writeFile(join(projectPath, '.devcontainer', 'devcontainer.json'),
-      JSON.stringify(config, null, 2) + '\n', { flag: 'wx' });
+      files.devcontainer, { flag: 'wx' });
     step = '写入项目说明';
     await writeFile(join(projectPath, 'README.md'),
-      '# ' + name + '\n\n' + description + '\n', { flag: 'wx' });
+      files.readme, { flag: 'wx' });
   } catch (error) {
     if (step === '创建项目目录' && (error as NodeJS.ErrnoException).code === 'EEXIST') {
       throw new Error('项目目录已存在 ' + projectPath, { cause: error });
