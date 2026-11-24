@@ -1,0 +1,14 @@
+node_modules/**
+src/**
+test/**
+scripts/**
+.vscode/**
+.vscode-test/**
+.gitignore
+tsconfig.json
+package-lock.json
+plan.md
+design.md
+WORK_LOG.md
+dist/test/**
+**/*.vsix

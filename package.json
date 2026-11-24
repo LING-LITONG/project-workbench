@@ -1,0 +1,110 @@
+{
+  "name": "project-workbench",
+  "displayName": "项目工作台",
+  "description": "在本机或 SSH 主机上快速创建和打开隔离开发项目。",
+  "version": "0.1.1",
+  "publisher": "personal-workbench",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "vscode": "^1.90.0",
+    "node": ">=22.18.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "main": "./dist/extension.cjs",
+  "extensionKind": [
+    "workspace"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false
+    },
+    "virtualWorkspaces": false
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "projectWorkbench.createProject",
+        "title": "创建项目",
+        "category": "项目工作台",
+        "icon": "$(add)",
+        "enablement": "remoteName != dev-container"
+      },
+      {
+        "command": "projectWorkbench.openProject",
+        "title": "打开项目",
+        "category": "项目工作台",
+        "icon": "$(folder-opened)",
+        "enablement": "remoteName != dev-container"
+      },
+      {
+        "command": "projectWorkbench.createProjectFromPanel",
+        "title": "创建项目",
+        "category": "项目工作台",
+        "icon": "$(add)",
+        "enablement": "remoteName != dev-container"
+      },
+      {
+        "command": "projectWorkbench.refreshProjects",
+        "title": "刷新项目",
+        "category": "项目工作台",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "projectWorkbench.selectRoot",
+        "title": "选择项目根目录",
+        "category": "项目工作台",
+        "icon": "$(folder)",
+        "enablement": "remoteName != dev-container"
+      }
+    ],
+    "viewsContainers": {
+      "activitybar": [{ "id": "projectWorkbench", "title": "项目工作台", "icon": "media/workbench.svg" }]
+    },
+    "views": {
+      "projectWorkbench": [{ "id": "projectWorkbench.projects", "name": "项目", "contextualTitle": "项目工作台" }]
+    },
+    "menus": {
+      "view/title": [
+        { "command": "projectWorkbench.createProjectFromPanel", "when": "view == projectWorkbench.projects && remoteName != dev-container", "group": "navigation@1" },
+        { "command": "projectWorkbench.selectRoot", "when": "view == projectWorkbench.projects && remoteName != dev-container", "group": "navigation@2" },
+        { "command": "projectWorkbench.refreshProjects", "when": "view == projectWorkbench.projects", "group": "navigation@3" }
+      ],
+      "view/item/context": [
+        { "command": "projectWorkbench.openProject", "when": "view == projectWorkbench.projects && viewItem == workbenchProject", "group": "inline" }
+      ],
+      "commandPalette": [
+        { "command": "projectWorkbench.createProjectFromPanel", "when": "false" }
+      ]
+    },
+    "configuration": {
+      "title": "项目工作台",
+      "properties": {
+        "projectWorkbench.projectsRoot": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "当前主机的项目根目录。留空时使用当前用户目录下的 `DevProjects`，支持绝对路径和 `~/` 前缀。SSH 主机可在远程设置中独立配置。"
+        }
+      }
+    }
+  },
+  "scripts": {
+    "test": "node --test test/projects.test.ts",
+    "check": "tsc --noEmit",
+    "build": "node scripts/build.mjs",
+    "test:vscode": "npm run build && node scripts/test-vscode.mjs",
+    "package": "npm run check && npm run build && vsce package --allow-missing-repository --skip-license",
+    "vscode:prepublish": "npm run build"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.5",
+    "@types/vscode": "^1.90.0",
+    "@vscode/test-electron": "^3.1.0",
+    "@vscode/vsce": "^4.1.1",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.0.2"
+  }
+}
