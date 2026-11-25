@@ -5,6 +5,8 @@ scripts/**
 .vscode/**
 .vscode-test/**
 .gitignore
+AGENTS.md
+README.md
 tsconfig.json
 package-lock.json
 doc/**

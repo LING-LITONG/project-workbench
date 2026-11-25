@@ -1,7 +1,7 @@
 import { build } from 'esbuild';
 
 await build({
-  entryPoints: { extension: 'src/extension.ts', 'test/integration': 'test/vscode/integration.ts' },
+  entryPoints: { extension: 'src/extension.ts', sshTaskRunner: 'src/sshTaskRunner.ts', 'test/integration': 'test/vscode/integration.ts' },
   bundle: true,
   platform: 'node',
   format: 'cjs',

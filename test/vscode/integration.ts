@@ -21,6 +21,9 @@ export async function run(): Promise<void> {
   assert.ok(commands.includes('projectWorkbench.selectRoot'), 'Panel directory command must be registered');
   assert.ok(commands.includes('projectWorkbench.createRemoteProject'), 'Direct remote creation command must be registered');
   assert.ok(commands.includes('projectWorkbench.createRemoteProjectFromPanel'), 'Remote creation panel action must be registered');
+  for (const command of ['refreshTarget', 'setSshProjectRoot', 'openRemoteProject', 'listRemoteProjects']) {
+    assert.ok(commands.includes(`projectWorkbench.${command}`), `Project management command must be registered: ${command}`);
+  }
   for (const command of ['addSshServer', 'connectSshServer', 'editSshConfig', 'manageSshExtension']) {
     assert.ok(commands.includes(`projectWorkbench.${command}`), `SSH command must be registered: ${command}`);
   }
@@ -122,6 +125,12 @@ export async function run(): Promise<void> {
       registration.dispose();
     }
   }
+  const { testManagedTree } = await import('./catalog.ts');
+  const failures: unknown[] = [];
+  try { await testManagedTree(runRoot); } catch (error) { failures.push(error); console.error(error); }
+  const { testCatalogPublication } = await import('./catalogPublication.ts');
+  try { await testCatalogPublication(); } catch (error) { failures.push(error); console.error(error); }
   const { testRemoteCreation } = await import('./remote.ts');
-  await testRemoteCreation(runRoot);
+  try { await testRemoteCreation(runRoot); } catch (error) { failures.push(error); console.error(error); }
+  if (failures.length) { throw new AggregateError(failures, 'Project management integration checks failed'); }
 }

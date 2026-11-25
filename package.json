@@ -2,7 +2,7 @@
   "name": "project-workbench",
   "displayName": "项目工作台",
   "description": "在本机或 SSH 主机上快速创建和打开隔离开发项目。",
-  "version": "0.1.4",
+  "version": "0.2.0",
   "publisher": "personal-workbench",
   "private": true,
   "type": "module",
@@ -28,6 +28,10 @@
       { "type": "projectWorkbenchSsh", "required": ["operation"], "properties": { "operation": { "type": "string", "description": "项目工作台SSH创建操作标识" } } }
     ],
     "commands": [
+      { "command": "projectWorkbench.refreshTarget", "title": "刷新该主机项目", "category": "项目工作台", "icon": "$(refresh)", "enablement": "!remoteName" },
+      { "command": "projectWorkbench.setSshProjectRoot", "title": "设置服务器项目目录", "category": "项目工作台", "icon": "$(settings-gear)", "enablement": "!remoteName" },
+      { "command": "projectWorkbench.openRemoteProject", "title": "打开服务器项目", "category": "项目工作台", "icon": "$(folder-opened)", "enablement": "!remoteName" },
+      { "command": "projectWorkbench.listRemoteProjects", "title": "读取服务器项目列表", "category": "项目工作台", "enablement": "!remoteName" },
       {
         "command": "projectWorkbench.createProject",
         "title": "创建项目",
@@ -141,6 +145,9 @@
         }
       ],
       "view/item/context": [
+        { "command": "projectWorkbench.refreshTarget", "when": "view == projectWorkbench.projects && (viewItem == workbenchSshHost || viewItem == workbenchLocalHost)", "group": "inline@1" },
+        { "command": "projectWorkbench.setSshProjectRoot", "when": "view == projectWorkbench.projects && viewItem == workbenchSshHost", "group": "inline@2" },
+        { "command": "projectWorkbench.openRemoteProject", "when": "view == projectWorkbench.projects && viewItem == workbenchRemoteProject", "group": "inline" },
         {
           "command": "projectWorkbench.openProject",
           "when": "view == projectWorkbench.projects && viewItem == workbenchProject",
@@ -148,6 +155,9 @@
         }
       ],
       "commandPalette": [
+        { "command": "projectWorkbench.refreshTarget", "when": "false" },
+        { "command": "projectWorkbench.openRemoteProject", "when": "false" },
+        { "command": "projectWorkbench.listRemoteProjects", "when": "false" },
         {
           "command": "projectWorkbench.createRemoteProjectFromPanel",
           "when": "false"
@@ -171,11 +181,11 @@
     }
   },
   "scripts": {
-    "test": "node --test test/projects.test.ts test/remoteProjects.test.ts test/sshExecutable.test.ts",
+    "test": "node --test test/projects.test.ts test/remoteProjects.test.ts test/sshExecutable.test.ts test/remoteProjectCatalog.test.ts test/projectTargets.test.ts test/sshErrors.test.ts",
     "check": "tsc --noEmit",
     "build": "node scripts/build.mjs",
     "test:vscode": "npm run build && node scripts/test-vscode.mjs",
-    "package": "npm run check && npm run build && vsce package --allow-missing-repository --skip-license",
+    "package": "npm run check && npm run build && vsce package --readme-path doc/usage.md --allow-missing-repository --skip-license",
     "vscode:prepublish": "npm run build"
   },
   "devDependencies": {

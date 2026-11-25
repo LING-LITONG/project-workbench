@@ -6,8 +6,10 @@ import { createRequire } from 'node:module';
 import { join, posix } from 'node:path';
 import { Server, utils, type Connection } from 'ssh2';
 import * as vscode from 'vscode';
-import { buildRemoteCreateCommand } from '../../src/remoteProjects.ts';
+import { buildRemoteCreateCommand, remoteAuthorityForHost } from '../../src/remoteProjects.ts';
 import { executeRemoteCreation } from '../../src/remoteCreation.ts';
+import { buildRemoteListCommand, parseRemoteProjectList } from '../../src/remoteProjectCatalog.ts';
+import { executeSshCommand } from '../../src/sshExecution.ts';
 
 export async function testRemoteCreation(runRoot: string): Promise<void> {
   const shell = process.env.PROJECT_WORKBENCH_TEST_SHELL ?? (process.platform === 'win32' ? 'C:/Program Files/Git/bin/sh.exe' : '/bin/sh');
@@ -18,25 +20,53 @@ export async function testRemoteCreation(runRoot: string): Promise<void> {
     : fixtureRoot;
   const request = { host: 'workbench-test', root: remoteRoot, name: '远程 notes & tools', description: 'A quote \' and " with $(touch injected)\nLiteral ${workspaceFolder} and ${env:PATH}' };
   const expectedCommand = buildRemoteCreateCommand(request);
+  const listCommand = buildRemoteListCommand(remoteRoot);
+  const missingListCommand = buildRemoteListCommand(remoteRoot + '/missing');
+  const fileListCommand = buildRemoteListCommand(posix.join(remoteRoot, request.name, 'README.md'));
   const privateKey = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs1', format: 'pem' });
   const parsed = utils.parseKey(privateKey);
   assert.ok(!(parsed instanceof Error));
   const clients = new Set<Connection>();
   let executionCount = 0;
+  let passwordRequired = false;
+  let passwordAccepted = false;
+  let providePassword = true;
+  let catalogTerminal: vscode.Terminal | undefined;
+  let beforeListCommand: (() => Promise<void>) | undefined;
+  let authenticationAbort: AbortController | undefined;
+  let nextListExit: number | undefined;
+  let syntheticList: Buffer | undefined;
+  const terminalListener = vscode.window.onDidOpenTerminal((terminal) => { catalogTerminal = terminal; });
   const server = new Server({ hostKeys: [privateKey] }, (client) => {
     clients.add(client);
     client.on('error', () => {});
     client.on('close', () => clients.delete(client));
     client.on('authentication', (context) => {
-      if (context.username === 'workbench-fixture' && context.method === 'none') { context.accept(); }
-      else { context.reject(); }
+      if (passwordRequired && context.method === 'none' && authenticationAbort) { setTimeout(() => authenticationAbort?.abort(), 200); }
+      if (context.username === 'workbench-fixture' && context.method === 'none' && !passwordRequired) { context.accept(); }
+      else if (context.username === 'workbench-fixture' && context.method === 'password' && context.password === 'controlled-fixture-input') {
+        passwordAccepted = true; context.accept();
+      } else {
+        context.reject(['password']);
+        if (passwordRequired && providePassword && context.method === 'none') {
+          setTimeout(() => {
+            catalogTerminal?.sendText('controlled-fixture-input');
+          }, 500);
+        }
+      }
     });
     client.on('ready', () => client.on('session', (accept) => {
       const session = accept();
-      session.on('exec', (acceptCommand, rejectCommand, info) => {
-        if (info.command !== expectedCommand) { rejectCommand(); return; }
+      session.on('exec', async (acceptCommand, rejectCommand, info) => {
+        if (!new Set([expectedCommand, listCommand, missingListCommand, fileListCommand, 'fixture-stall', 'fixture-overflow']).has(info.command)) { rejectCommand(); return; }
         executionCount += 1;
         const channel = acceptCommand();
+        if (info.command === listCommand && nextListExit !== undefined) { const code = nextListExit; nextListExit = undefined; channel.stderr.write('fixture permission failure\n'); channel.exit(code); channel.end(); return; }
+        if (info.command === listCommand && syntheticList) { channel.write(syntheticList); channel.exit(0); channel.end(); return; }
+        if (info.command === listCommand) { channel.write('Welcome to the controlled SSH fixture\n'); }
+        if (info.command === 'fixture-stall') { return; }
+        if (info.command === 'fixture-overflow') { channel.write(Buffer.alloc(4 * 1024 * 1024 + 1, 120)); channel.exit(0); channel.end(); return; }
+        if (info.command === listCommand && beforeListCommand) { const callback = beforeListCommand; beforeListCommand = undefined; await callback(); }
         const child = spawn(shell, ['-c', info.command], {
           cwd: fixtureRoot,
           env: { ...process.env, GIT_CONFIG_COUNT: '0', GIT_CONFIG_GLOBAL: join(runRoot, 'empty-gitconfig') },
@@ -102,6 +132,14 @@ export async function testRemoteCreation(runRoot: string): Promise<void> {
     } finally { productVscode.window.showWarningMessage = originalWarning; }
     assert.deepEqual(created, { host: request.host, name: request.name, path: posix.join(remoteRoot, request.name) });
     assert.equal((await lstat(join(fixtureRoot, request.name, '.git'))).isDirectory(), true);
+    const api = extension.exports as {
+      getProjects(): Promise<{ name: string; path: string }[]>;
+      getProjectTargets(): Promise<{ kind: string; host?: string; root: string }[]>;
+      getCachedProjects(host: string): { name: string; path: string }[] | undefined;
+    };
+    assert.deepEqual(api.getCachedProjects(request.host), [{ name: request.name, path: posix.join(remoteRoot, request.name) }]);
+    assert.ok((await api.getProjectTargets()).some((target) => target.host === request.host && target.root === remoteRoot));
+    console.log('PASS public remote creation updates the managed host root and recoverable project cache');
     assert.equal(await readFile(join(fixtureRoot, request.name, 'README.md'), 'utf8'), `# ${request.name}\n\n${request.description}\n`);
     await assert.rejects(executeRemoteCreation(request, transport), /失败/);
     assert.equal(await readFile(join(fixtureRoot, request.name, 'README.md'), 'utf8'), `# ${request.name}\n\n${request.description}\n`);
@@ -109,7 +147,85 @@ export async function testRemoteCreation(runRoot: string): Promise<void> {
     console.log('PASS SSH client preflight and repair cancellation prevent task launch and server writes');
     console.log('PASS confirmed SSH path repair persists settings and real OpenSSH tasks create server-side Git projects');
     console.log('PASS real OpenSSH tasks reject duplicate creation and preserve server files');
+    const output = await executeSshCommand(request.host, listCommand, { ...transport, timeoutMs: 15000 });
+    assert.deepEqual(parseRemoteProjectList(output, remoteRoot), [{ name: request.name, path: posix.join(remoteRoot, request.name) }]);
+    console.log('PASS real SSH read-only catalog captures structured project output');
+    await assert.rejects(executeSshCommand(request.host, missingListCommand, transport), /目录不存在/);
+    await assert.rejects(executeSshCommand(request.host, fileListCommand, transport), /不是文件夹/);
+    nextListExit = 42;
+    await assert.rejects(executeSshCommand(request.host, listCommand, transport), /权限/);
+    console.log('PASS actual SSH statuses distinguish missing roots non-directory roots and server permission failures');
+    passwordRequired = true;
+    await writeFile(configFile, (await readFile(configFile, 'utf8')).replace('BatchMode yes', 'BatchMode no'));
+    const authenticatedOutput = await executeSshCommand(request.host, listCommand, { ...transport, timeoutMs: 12_000 });
+    assert.equal(passwordAccepted, true, 'The task must support password input through its native terminal');
+    assert.deepEqual(parseRemoteProjectList(authenticatedOutput, remoteRoot), [{ name: request.name, path: posix.join(remoteRoot, request.name) }]);
+    console.log('PASS SSH catalog preserves interactive terminal authentication while capturing stdout');
+    passwordRequired = false;
+    providePassword = false;
+    await assert.rejects(executeSshCommand(request.host, 'fixture-stall', { ...transport, timeoutMs: 500 }), /超时/);
+    const controller = new AbortController();
+    const pending = executeSshCommand(request.host, 'fixture-stall', transport, controller.signal);
+    setTimeout(() => controller.abort(), 500);
+    await assert.rejects(pending, /取消/);
+    await assert.rejects(executeSshCommand(request.host, 'fixture-overflow', transport), /失败/);
+    console.log('PASS SSH catalog tasks enforce timeout cancellation and output limits');
+    const beforeCancelled = executionCount;
+    await assert.rejects(executeSshCommand(request.host, listCommand, transport, AbortSignal.abort()), /取消/);
+    assert.equal(executionCount, beforeCancelled);
+    passwordRequired = true;
+    authenticationAbort = new AbortController();
+    await assert.rejects(executeSshCommand(request.host, listCommand, transport, authenticationAbort.signal), /取消/);
+    authenticationAbort = undefined;
+    await writeFile(configFile, (await readFile(configFile, 'utf8')).replace('BatchMode no', 'BatchMode yes'));
+    await assert.rejects(executeSshCommand(request.host, listCommand, { ...transport, timeoutMs: 5000 }), /认证失败/);
+    passwordRequired = false;
+    console.log('PASS SSH authentication failures and already-cancelled reads return without server execution');
+
+    const listed = await vscode.commands.executeCommand('projectWorkbench.listRemoteProjects', { host: request.host, root: remoteRoot });
+    assert.deepEqual(listed, [{ name: request.name, path: posix.join(remoteRoot, request.name) }]);
+    const opened: { uri: vscode.Uri; options: unknown }[] = [];
+    const originalExecute = productVscode.commands.executeCommand;
+    productVscode.commands.executeCommand = (async (command: string, ...args: unknown[]) => {
+      if (command === 'vscode.openFolder') { opened.push({ uri: args[0] as vscode.Uri, options: args[1] }); return undefined; }
+      return originalExecute(command, ...args);
+    }) as typeof originalExecute;
+    const remoteDependency = vscode.commands.registerCommand('opensshremotes.openEmptyWindow', () => {});
+    try {
+      const project = { name: request.name, path: posix.join(remoteRoot, request.name), target: { kind: 'ssh', host: request.host, root: remoteRoot } };
+      const result = await vscode.commands.executeCommand('projectWorkbench.openRemoteProject', { kind: 'project', project });
+      assert.deepEqual(result, { host: request.host, name: request.name, path: project.path });
+      assert.equal(opened.length, 1);
+      assert.equal(opened[0].uri.scheme, 'vscode-remote');
+      assert.equal(opened[0].uri.authority, remoteAuthorityForHost(request.host));
+      assert.equal(opened[0].uri.path, project.path);
+      assert.deepEqual(opened[0].options, { forceNewWindow: true });
+      const local = (await api.getProjects())[0];
+      await vscode.commands.executeCommand('projectWorkbench.openProject', { kind: 'project', project: { ...local, target: { kind: 'local', root: 'ignored' } } });
+      assert.equal(opened[1].uri.scheme, 'file');
+      assert.equal(opened[1].uri.fsPath, vscode.Uri.file(local.path).fsPath);
+      const missing = await vscode.commands.executeCommand('projectWorkbench.openRemoteProject', { ...project, name: 'missing', path: posix.join(remoteRoot, 'missing') });
+      assert.equal(missing, undefined);
+      assert.equal(opened.length, 2, 'Missing remote folders must not be opened or created');
+      const beforeInvalid = executionCount;
+      assert.equal(await vscode.commands.executeCommand('projectWorkbench.openRemoteProject', { ...project, path: '/outside' }), undefined);
+      assert.equal(executionCount, beforeInvalid);
+      beforeListCommand = async () => { await vscode.commands.executeCommand('projectWorkbench.setSshProjectRoot', { host: request.host, root: '/changed-during-open' }); };
+      assert.equal(await vscode.commands.executeCommand('projectWorkbench.openRemoteProject', project), undefined, 'An open request must not use a root changed while SSH was reading');
+      assert.equal(opened.length, 2);
+      await vscode.commands.executeCommand('projectWorkbench.setSshProjectRoot', { host: request.host, root: remoteRoot });
+      syntheticList = Buffer.from(`PWB1\0aux\0${posix.join(remoteRoot, 'aux')}\0PWB_END\0\0`);
+      const posixResult = await vscode.commands.executeCommand('projectWorkbench.openRemoteProject', { name: 'aux', path: posix.join(remoteRoot, 'aux'), target: project.target });
+      assert.deepEqual(posixResult, { host: request.host, name: 'aux', path: posix.join(remoteRoot, 'aux') });
+      assert.equal(opened[2].uri.authority, remoteAuthorityForHost(request.host));
+      syntheticList = undefined;
+      console.log('PASS public catalog commands open local and SSH project nodes on the right host and reject stale paths');
+    } finally {
+      productVscode.commands.executeCommand = originalExecute;
+      remoteDependency.dispose();
+    }
   } finally {
+    terminalListener.dispose();
     for (const client of clients) { client.end(); }
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }

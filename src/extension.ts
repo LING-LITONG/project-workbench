@@ -5,6 +5,8 @@ import { createProject, listProjects, validateProjectName, type Project } from '
 import { ProjectTreeProvider } from './projectTree.ts';
 import { runRemoteSshCommand, SshActionsProvider } from './ssh.ts';
 import { createRemoteProjectCommand, type CreateRemoteProjectOptions } from './remoteCreation.ts';
+import { createProjectManagement } from './projectManagement.ts';
+import type { ProjectNode } from './projectCatalogTree.ts';
 
 interface CreateProjectOptions {
   name: string;
@@ -109,12 +111,16 @@ async function reportErrors<T>(operation: () => Promise<T>): Promise<T | undefin
 
 export function activate(context: vscode.ExtensionContext) {
   const getProjects = () => listProjects(projectsRoot());
-  const provider = new ProjectTreeProvider(getProjects);
-  const tree = vscode.window.createTreeView('projectWorkbench.projects', { treeDataProvider: provider });
-  tree.description = vscode.env.remoteName === 'ssh-remote' ? 'SSH 主机' : '本机';
+  const localProvider = new ProjectTreeProvider(getProjects);
+  const management = vscode.env.remoteName ? undefined : createProjectManagement(context, projectsRoot);
+  const provider = management?.provider ?? localProvider;
+  const tree = management
+    ? vscode.window.createTreeView('projectWorkbench.projects', { treeDataProvider: management.provider })
+    : vscode.window.createTreeView('projectWorkbench.projects', { treeDataProvider: localProvider });
+  tree.description = vscode.env.remoteName === 'ssh-remote' ? '当前 SSH 主机' : '本机与服务器';
   function refreshPanel(): void {
     try {
-      tree.message = `项目根目录 ${projectsRoot()}`;
+      tree.message = management ? '按主机展开项目；服务器可设置目录并刷新。' : `项目根目录 ${projectsRoot()}`;
     } catch (error) {
       tree.message = error instanceof Error ? error.message : String(error);
     }
@@ -122,7 +128,7 @@ export function activate(context: vscode.ExtensionContext) {
   }
   refreshPanel();
   context.subscriptions.push(
-    provider,
+    localProvider,
     tree,
     vscode.window.registerTreeDataProvider('projectWorkbench.ssh', new SshActionsProvider()),
     vscode.commands.registerCommand('projectWorkbench.createProject', (options?: CreateProjectOptions) =>
@@ -133,16 +139,20 @@ export function activate(context: vscode.ExtensionContext) {
           { label: '在本机创建项目', remote: false }, { label: '在 SSH 服务器创建项目', remote: true },
         ], { title: '选择项目创建位置' });
         if (!target) { return undefined; }
-        if (target.remote) { return createRemoteProjectCommand(context); }
+        if (target.remote) { return createRemoteProjectCommand(context, undefined, management?.onCreated); }
       }
       return createProjectCommand(undefined, refreshPanel);
     })),
     vscode.commands.registerCommand('projectWorkbench.createRemoteProject', (options?: CreateRemoteProjectOptions) =>
-      reportErrors(() => createRemoteProjectCommand(context, options))),
+      reportErrors(() => createRemoteProjectCommand(context, options, management?.onCreated))),
     vscode.commands.registerCommand('projectWorkbench.createRemoteProjectFromPanel', () =>
-      reportErrors(() => createRemoteProjectCommand(context))),
-    vscode.commands.registerCommand('projectWorkbench.openProject', (project?: Project) => reportErrors(() => openProjectCommand(project))),
-    vscode.commands.registerCommand('projectWorkbench.refreshProjects', refreshPanel),
+      reportErrors(() => createRemoteProjectCommand(context, undefined, management?.onCreated))),
+    vscode.commands.registerCommand('projectWorkbench.openProject', (input?: Project | ProjectNode) => reportErrors(() =>
+      openProjectCommand(input && 'project' in input ? input.project : input))),
+    vscode.commands.registerCommand('projectWorkbench.refreshProjects', () => reportErrors(async () => {
+      if (management) { await management.provider.refreshLoaded(); }
+      refreshPanel();
+    })),
     vscode.commands.registerCommand('projectWorkbench.addSshServer', () =>
       reportErrors(() => runRemoteSshCommand('opensshremotes.addNewSshHost'))),
     vscode.commands.registerCommand('projectWorkbench.connectSshServer', () =>
@@ -174,5 +184,5 @@ export function activate(context: vscode.ExtensionContext) {
       }
     }),
   );
-  return { getProjects };
+  return { getProjects, getProjectTargets: management?.getProjectTargets, getCachedProjects: management?.getCachedProjects };
 }

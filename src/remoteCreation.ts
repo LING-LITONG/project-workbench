@@ -55,12 +55,36 @@ function localPath(value: string): string {
   return value.startsWith('~/') || value.startsWith('~\\') ? join(homedir(), value.slice(2)) : value;
 }
 
-export async function createRemoteProjectCommand(context: vscode.ExtensionContext, options?: CreateRemoteProjectOptions) {
+export function sshConfigFile(): { file: string; custom: boolean } {
+  const configured = vscode.workspace.getConfiguration('remote.SSH').get<string>('configFile', '');
+  return { file: configured ? localPath(configured) : join(homedir(), '.ssh', 'config'), custom: !!configured };
+}
+
+export async function getSshTransport(): Promise<SshTransport | undefined> {
+  const settings = vscode.workspace.getConfiguration('remote.SSH');
+  let executable: string;
+  try { executable = await resolveSshExecutable(localPath(settings.get<string>('path', ''))); }
+  catch (error) {
+    if (!(error instanceof SshExecutableError)) { throw error; }
+    const repair = '使用检测到的 SSH 并更新设置';
+    const openSettings = '打开 SSH 路径设置';
+    const selected = await vscode.window.showWarningMessage(error.message, ...(error.candidate ? [repair, openSettings] : [openSettings]));
+    if (selected !== repair || !error.candidate) {
+      if (selected === openSettings) { await vscode.commands.executeCommand('workbench.action.openSettings', 'remote.SSH.path'); }
+      return undefined;
+    }
+    await settings.update('path', error.candidate, vscode.ConfigurationTarget.Global);
+    executable = await resolveSshExecutable(localPath(vscode.workspace.getConfiguration('remote.SSH').get<string>('path', '')));
+  }
+  const config = sshConfigFile();
+  return { executable, configFile: config.custom ? config.file : undefined };
+}
+
+export async function createRemoteProjectCommand(context: vscode.ExtensionContext, options?: CreateRemoteProjectOptions,
+  onCreated?: (project: { host: string; name: string; path: string }, root: string) => Promise<void>) {
   if (vscode.env.remoteName) { throw new Error('请在本机窗口选择服务器并创建远程项目。'); }
   if (options?.open !== false) { await ensureRemoteSshCommand('opensshremotes.openEmptyWindow'); }
-  const sshSettings = vscode.workspace.getConfiguration('remote.SSH');
-  const configuredFile = sshSettings.get<string>('configFile', '');
-  const configFile = configuredFile ? localPath(configuredFile) : join(homedir(), '.ssh', 'config');
+  const configFile = sshConfigFile().file;
   let host = options?.host;
   if (!host) {
     const hosts = await readSshHosts(configFile, join(homedir(), '.ssh'));
@@ -84,27 +108,18 @@ export async function createRemoteProjectCommand(context: vscode.ExtensionContex
   const description = options ? options.description ?? '' : await vscode.window.showInputBox({ title: '远程项目描述', prompt: '保存到项目 README.md，可留空。', ignoreFocusOut: true });
   if (description === undefined) { return undefined; }
   const request = { host, root, name, description };
-  let executable: string;
-  try {
-    executable = await resolveSshExecutable(localPath(sshSettings.get<string>('path', '')));
-  } catch (error) {
-    if (!(error instanceof SshExecutableError)) { throw error; }
-    const repair = '使用检测到的 SSH 并更新设置';
-    const settings = '打开 SSH 路径设置';
-    const selected = await vscode.window.showWarningMessage(error.message, ...(error.candidate ? [repair, settings] : [settings]));
-    if (selected === repair && error.candidate) {
-      await sshSettings.update('path', error.candidate, vscode.ConfigurationTarget.Global);
-      executable = await resolveSshExecutable(localPath(vscode.workspace.getConfiguration('remote.SSH').get<string>('path', '')));
-    } else {
-      if (selected === settings) { await vscode.commands.executeCommand('workbench.action.openSettings', 'remote.SSH.path'); }
-      return undefined;
-    }
-  }
+  const transport = await getSshTransport();
+  if (!transport) { return undefined; }
   await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `正在 ${host} 创建项目，SSH 认证请在任务终端完成` },
-    () => executeRemoteCreation(request, { executable, configFile: configuredFile ? configFile : undefined }));
-  await context.globalState.update('sshProjectRoot.' + host, root);
-  await context.globalState.update('lastSshProjectHost', host);
+    () => executeRemoteCreation(request, transport));
   const project = { host, name, path: posix.join(root, name) };
+  try {
+    await context.globalState.update('sshProjectRoot.' + host, root);
+    await context.globalState.update('lastSshProjectHost', host);
+    await onCreated?.(project, root);
+  } catch (error) {
+    void vscode.window.showWarningMessage(`项目已在 ${host}:${project.path} 创建，更新列表记录失败：${(error as Error).message}`);
+  }
   if (options?.open !== false) {
     void vscode.window.showInformationMessage(`已在 ${host} 创建项目 ${project.path}`);
     const uri = vscode.Uri.from({ scheme: 'vscode-remote', authority: remoteAuthorityForHost(host), path: project.path });

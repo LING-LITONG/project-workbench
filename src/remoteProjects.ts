@@ -27,6 +27,13 @@ export function validateRemoteRoot(root: string): string | undefined {
   return undefined;
 }
 
+export function validateRemoteProjectName(name: string): string | undefined {
+  if (!name || name === '.' || name === '..' || name.includes('/') || name.includes('\0') || name.toLowerCase().endsWith('.code-workspace')) {
+    return '服务器项目名称必须是普通目录名。';
+  }
+  return undefined;
+}
+
 export function remoteAuthorityForHost(host: string): string {
   const invalid = validateSshHost(host);
   if (invalid) { throw new Error(invalid); }
@@ -36,7 +43,7 @@ export function remoteAuthorityForHost(host: string): string {
   return 'ssh-remote+' + Buffer.from(JSON.stringify(info), 'utf8').toString('hex');
 }
 
-function quote(value: string): string {
+export function quote(value: string): string {
   // Split the token before VS Code resolves task variables, then let sh join the quoted parts.
   return "'" + value.replaceAll("'", "'\\''").replaceAll('${', () => "$''{") + "'";
 }
