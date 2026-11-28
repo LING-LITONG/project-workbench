@@ -106,3 +106,11 @@
 - 打包：修复文档拆分后的 README 链接打包故障（ISSUE-003），以 `doc/usage.md` 作为扩展详情页，加入运行时包装脚本。输出 `project-workbench-0.2.0.vsix`，内部文档、测试、依赖目录和 AGENTS 未打入包。
 - 遗留：真实 Linux 主机登录、密码/密钥口令、远程窗口和重连、完整界面操作及 Docker 开发环境仍待实机验收。计划状态为待验收。
 - 提交：按用户要求，在功能分支 `feat/project-management` 提交本次代码、测试及相关文档，包含此前的文档整理修改；具体编号见包含本条记录的 Git 提交。
+
+## 2026-11-28 · 上传 GitHub 公开仓库
+
+- 授权：用户确认在 GitHub 账号 `LING-LITONG` 下新建公开仓库 `project-workbench`。
+- 完成：创建 [GitHub 仓库](https://github.com/LING-LITONG/project-workbench)，配置本项目的 `origin`，上传原有 3 次提交。远端默认分支 `main` 和保留的 `feat/project-management` 均以当前功能版本 `a82d1be` 为起点；当前本地功能分支已关联远端同名分支。
+- 检查：上传前工作区干净，已跟踪文件符合现有忽略规则；历史文件路径检查未发现依赖目录、测试缓存、构建输出或 VSIX，常见令牌与私钥模式扫描未命中。
+- 验证：首次推送后通过 `git ls-remote --symref` 确认远端默认分支为 `main`，两个分支均指向完整提交 `a82d1bef7618cd1335ba0e7ff4c47e5e308bc33c`。本条日志另行提交并同步至两个远端分支，最终结果以 Git 历史及远端引用为准。
+- 范围：功能代码没有变化，本次执行 Git 与仓库可见性检查，不重复运行功能测试；总计划中的真实服务器、完整界面与 Docker 验收继续保留。
